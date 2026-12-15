@@ -99,13 +99,27 @@ def fetch_history(
     url = YAHOO_CHART_URL.format(symbol=safe_symbol) + f"?{query}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     ctx = _get_ssl_context()
-    try:
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
-            raw = json.loads(resp.read())
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+    retry_delays = (4, 10, 20)
+    raw = None
+    last_exc: Optional[Exception] = None
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+                raw = json.loads(resp.read())
+            break
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt < len(retry_delays):
+                time.sleep(retry_delays[attempt])
+                continue
+            break
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            last_exc = exc
+            break
+    if raw is None:
         if cached:
             return [_bar_from_cache_row(row) for row in cached["bars"]]
-        raise DataFetchError(f"無法取得 {symbol} 資料且無可用快取: {exc}") from exc
+        raise DataFetchError(f"無法取得 {symbol} 資料且無可用快取: {last_exc}") from last_exc
 
     try:
         result = raw["chart"]["result"][0]

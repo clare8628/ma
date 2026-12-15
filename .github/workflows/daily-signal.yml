@@ -1,7 +1,8 @@
 name: LRS Daily Signal
 on:
   schedule:
-    - cron: "30 21 * * 1-5"  # 05:30 Asia/Taipei, 美股收盤後
+    - cron: "17 22 * * 1-5"  # 06:17 Asia/Taipei，避開整半點尖峰、美股收盤與 Yahoo 日 K 結算後
+    - cron: "43 23 * * 1-5"  # 07:43 Asia/Taipei，備援排程（若已更新則自動略過 commit）
   workflow_dispatch: {}
 
 permissions:
@@ -16,25 +17,18 @@ jobs:
         with:
           python-version: "3.11"
       - run: python3 -m unittest discover -s tests
-      - name: Diagnose data freshness (Yahoo latest bars)
+      # 只執行一次 main.py 並直接輸出至 public/index.html，大幅降低對 Yahoo Finance 的請求次數（避免 429）
+      - name: Generate daily signal and public/index.html
         run: |
-          date -u
-          for s in QQQ TQQQ %5EVIX; do
-            curl -s -m 30 -A "Mozilla/5.0 (compatible; LRS-Bot/1.0)" "https://query1.finance.yahoo.com/v8/finance/chart/$s?range=5d&interval=1d" \
-              | python3 -c "import sys,json,time; r=json.load(sys.stdin)['chart']['result'][0]; print(r['meta']['symbol'], [time.strftime('%m-%d',time.gmtime(t)) for t in r['timestamp']], 'mkt', time.strftime('%m-%d %H:%M',time.gmtime(r['meta']['regularMarketTime'])))" || echo "$s fetch failed"
-          done
-      - run: python3 main.py
+          python3 main.py --output public/index.html
+          mkdir -p state
+          cp public/index.html state/report.html
         env:
           MGTASSET_API_TOKEN: ${{ secrets.MGTASSET_API_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
           name: lrs-report
           path: state/report.html
-      # 重建 public/index.html（Cloudflare Worker 的靜態資產），
-      # 用當日最新資料覆蓋，並 commit + push，讓網頁頂端日期與股價每日自動更新。
-      - run: python3 main.py --output public/index.html
-        env:
-          MGTASSET_API_TOKEN: ${{ secrets.MGTASSET_API_TOKEN }}
       - name: Commit updated public/index.html
         run: |
           git config user.name "github-actions[bot]"
